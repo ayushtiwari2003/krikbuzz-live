@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Krikbuzz Live — India vs Australia</title>
+<meta name="theme-color" content="#0b6e4f">
+<style>
+:root{--bg:#f4f6f5;--card:#fff;--ink:#14201a;--mut:#5b6b62;--acc:#0b6e4f;--acc2:#ffb703;--err:#b00020}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--acc);color:#fff;padding:14px 16px;position:sticky;top:0;z-index:2}
+header h1{margin:0;font-size:20px}header p{margin:2px 0 0;font-size:13px;opacity:.9}
+main{max-width:1100px;margin:auto;padding:12px;display:grid;gap:12px}
+@media(min-width:820px){main{grid-template-columns:1.4fr 1fr}}
+.card{background:var(--card);border-radius:14px;padding:14px;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+.card h2{margin:0 0 10px;font-size:16px}
+.score{font-size:34px;font-weight:800}.mut{color:var(--mut);font-size:13px}
+.live{display:inline-block;background:var(--err);color:#fff;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:700}
+ul.feed{list-style:none;margin:0;padding:0;max-height:420px;overflow:auto}
+ul.feed li{padding:8px 4px;border-bottom:1px solid #e7ece9;font-size:14px}
+.badge{display:inline-block;min-width:26px;text-align:center;border-radius:999px;background:#e8f3ee;font-weight:700;padding:2px 6px;margin-right:6px}
+.badge.w{background:#fde8e8}.badge.b{background:#fff3d6}
+button{background:var(--acc);color:#fff;border:0;border-radius:10px;padding:10px 14px;font-weight:700;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc2);outline-offset:2px}
+button.bucket{background:#e8f3ee;color:var(--ink)}button.bucket[aria-pressed=true]{background:var(--acc);color:#fff}
+input,select{width:100%;padding:10px;border:1px solid #cbd5cf;border-radius:10px;margin:4px 0 8px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
+.err{color:var(--err);font-size:13px;min-height:16px}.ok{color:var(--acc);font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:6px 4px;border-bottom:1px solid #e7ece9;text-align:left}
+#chatLog{max-height:260px;overflow:auto;font-size:14px}#chatLog p{margin:6px 0}
+.sr{position:absolute;left:-9999px}
+</style></head><body>
+<header><h1>🏏 Krikbuzz Live</h1><p>India vs Australia · real-time match centre <span class="live" id="conn">CONNECTING</span></p></header>
+<main>
+<section class="card" aria-label="Scoreboard">
+  <h2>Live scoreboard</h2>
+  <div id="score" aria-live="polite"><p class="mut">Loading score…</p></div>
+  <h2 style="margin-top:16px">Ball by ball</h2>
+  <ul class="feed" id="feed" aria-live="polite" aria-label="Ball by ball feed"><li class="mut">Waiting for the next ball…</li></ul>
+</section>
+<div style="display:grid;gap:12px;align-content:start">
+<section class="card" aria-label="Account">
+  <h2 id="authTitle">Sign up / Log in</h2>
+  <div id="authBox">
+    <label>Name (sign up only)<input id="name" autocomplete="name"></label>
+    <label>Email<input id="email" type="email" autocomplete="email"></label>
+    <label>Password<input id="password" type="password" autocomplete="current-password"></label>
+    <div class="row"><button id="signup">Sign up</button><button id="login">Log in</button></div>
+    <p class="err" id="authErr" role="alert"></p>
+  </div>
+  <div id="userBox" hidden><p id="who"></p><button id="logout">Log out</button></div>
+</section>
+<section class="card" aria-label="Predictions">
+  <h2>Predict next over runs</h2>
+  <p class="mut" id="predInfo">Loading…</p>
+  <div class="row" role="group" aria-label="Runs bucket">
+    <button class="bucket" data-bucket="0-5" aria-pressed="false">0–5</button>
+    <button class="bucket" data-bucket="6-10" aria-pressed="false">6–10</button>
+    <button class="bucket" data-bucket="11+" aria-pressed="false">11+</button>
+  </div>
+  <p class="err" id="predErr" role="alert"></p><p class="ok" id="predOk"></p>
+  <h2 style="margin-top:14px">Leaderboard</h2>
+  <div id="leaderboard"><p class="mut">No predictions scored yet.</p></div>
+</section>
+<section class="card" aria-label="Ask the match">
+  <h2>Ask the match</h2>
+  <label class="sr" for="q">Your question</label>
+  <input id="q" placeholder="Who is the top scorer?">
+  <button id="ask">Ask</button>
+  <p id="answer" aria-live="polite"></p>
+</section>
+<section class="card" aria-label="Fan chat">
+  <h2>Fan chat</h2>
+  <div id="chatLog" aria-live="polite"><p class="mut">No messages yet. Say hello!</p></div>
+  <label class="sr" for="chatText">Chat message</label>
+  <input id="chatText" maxlength="500" placeholder="Cheer for your team…">
+  <button id="sendChat">Send</button>
+  <p class="err" id="chatErr" role="alert"></p>
+</section>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let token=localStorage.getItem('kb_token')||'', user=JSON.parse(localStorage.getItem('kb_user')||'null');
+let lastSeq=Number(localStorage.getItem('kb_seq')||0), match=null, ws=null;
+const api=(p,opt={})=>fetch(p,{...opt,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})}}).then(async r=>{const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||r.status);return d});
+function renderAuth(){$('authBox').hidden=!!user;$('userBox').hidden=!user;if(user)$('who').textContent=`Logged in as ${user.name} (${user.role})`}
+function renderScore(m){match=m;$('score').innerHTML=`<div class="score">${m.batting} ${m.score}/${m.wickets}</div>
+<p class="mut">Innings ${m.innings} · Overs ${m.overs}/${m.maxOvers} · Run rate ${m.runRate}${m.target?` · Target ${m.target}, need ${Math.max(0,m.target-m.score)}`:''} · ${m.bowling} bowling</p>`;
+$('predInfo').textContent=`Predict innings ${m.innings}, over ${m.nextPredictionOver} (locks when the over starts). 10 pts exact bucket, 3 pts adjacent.`}
+function renderLeaderboard(lb){$('leaderboard').innerHTML=lb&&lb.length?`<table><tr><th>#</th><th>Fan</th><th>Pts</th></tr>${lb.map((r,i)=>`<tr><td>${i+1}</td><td>${escapeHtml(r.name)}</td><td>${r.points}</td></tr>`).join('')}</table>`:'<p class="mut">No predictions scored yet.</p>'}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function addBall(b){if(b.seq<=lastSeq&&document.querySelector(`[data-seq="${b.seq}"]`))return;lastSeq=Math.max(lastSeq,b.seq);localStorage.setItem('kb_seq',lastSeq);
+const feed=$('feed');if(feed.querySelector('.mut'))feed.innerHTML='';
+const li=document.createElement('li');li.dataset.seq=b.seq;
+const label=b.wicket?'W':b.extra?b.extra==='wide'?'wd':'nb':b.runs;
+li.innerHTML=`<span class="badge ${b.wicket?'w':b.runs>=4?'b':''}">${label}</span>${escapeHtml(b.commentary||'')}`;
+feed.prepend(li);while(feed.children.length>80)feed.lastChild.remove()}
+function addChat(m){const log=$('chatLog');if(log.querySelector('.mut'))log.innerHTML='';
+const p=document.createElement('p');p.innerHTML=`<strong>${escapeHtml(m.name)}:</strong> ${escapeHtml(m.text)}`;log.append(p);log.scrollTop=log.scrollHeight}
+function connect(){const proto=location.protocol==='https:'?'wss':'ws';
+ws=new WebSocket(`${proto}://${location.host}/ws?matchId=demo&since=${lastSeq}`);
+ws.onopen=()=>$('conn').textContent='LIVE';
+ws.onmessage=e=>{const m=JSON.parse(e.data);
+ if(m.type==='ball')addBall(m); else if(m.type==='score')renderScore(m.match);
+ else if(m.type==='chat')addChat(m); else if(m.type==='leaderboard')renderLeaderboard(m.leaderboard);
+ else if(m.type==='innings_end')addChat({name:'Krikbuzz',text:'Innings over! '+m.summary.highlights.join(' ')})};
+ws.onclose=()=>{$('conn').textContent='RECONNECTING';setTimeout(connect,1000)}; // reconnect sends lastSeq -> replay missed balls
+ws.onerror=()=>ws.close()}
+async function auth(path){$('authErr').textContent='';try{const d=await api(path,{method:'POST',body:JSON.stringify({email:$('email').value,password:$('password').value,name:$('name').value})});
+token=d.token;user=d.user;localStorage.setItem('kb_token',token);localStorage.setItem('kb_user',JSON.stringify(user));renderAuth()}catch(e){$('authErr').textContent=e.message}}
+$('signup').onclick=()=>auth('/api/auth/signup');$('login').onclick=()=>auth('/api/auth/login');
+$('logout').onclick=()=>{token='';user=null;localStorage.removeItem('kb_token');localStorage.removeItem('kb_user');renderAuth()};
+document.querySelectorAll('.bucket').forEach(btn=>btn.onclick=async()=>{
+ document.querySelectorAll('.bucket').forEach(b=>b.setAttribute('aria-pressed','false'));btn.setAttribute('aria-pressed','true');
+ $('predErr').textContent='';$('predOk').textContent='';
+ if(!user){$('predErr').textContent='Log in first to predict.';return}
+ try{await api('/api/matches/demo/predictions',{method:'POST',body:JSON.stringify({innings:match.innings,over:match.nextPredictionOver,bucket:btn.dataset.bucket})});
+ $('predOk').textContent='Prediction locked in. Good luck!'}catch(e){$('predErr').textContent=e.message}});
+$('ask').onclick=async()=>{try{const d=await api('/api/matches/demo/ask',{method:'POST',body:JSON.stringify({question:$('q').value})});$('answer').textContent=d.answer}catch(e){$('answer').textContent=e.message}};
+$('q').addEventListener('keydown',e=>{if(e.key==='Enter')$('ask').click()});
+async function sendChat(){$('chatErr').textContent='';if(!user){$('chatErr').textContent='Log in first to chat.';return}
+ try{await api('/api/matches/demo/chat',{method:'POST',body:JSON.stringify({text:$('chatText').value})});$('chatText').value=''}catch(e){$('chatErr').textContent=e.message}}
+$('sendChat').onclick=sendChat;$('chatText').addEventListener('keydown',e=>{if(e.key==='Enter')sendChat()});
+(async()=>{renderAuth();
+ try{const d=await api('/api/matches');renderScore(d.matches[0])}catch{$('score').innerHTML='<p class="err">Could not load score. Retrying via live feed…</p>'}
+ try{renderLeaderboard((await api('/api/matches/demo/leaderboard')).leaderboard)}catch{}
+ try{(await api('/api/matches/demo/chat')).messages.forEach(addChat)}catch{}
+ connect()})();
+</script></body></html>
